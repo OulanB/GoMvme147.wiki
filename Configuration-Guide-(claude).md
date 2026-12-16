@@ -1,4 +1,4 @@
-# GoMvme147 + NetBSD 11.1: configuration guide (2026-11-27, updated 2026-12-11, s68)
+# GoMvme147 + NetBSD 11.1: configuration guide (2026-11-27, updated 2026-12-16, s73)
 
 A summary of the emulator and guest settings that give a stable, fast system. Measured on a Mac M4 (gcc 15.2 -O3 -flto), NetBSD 11.1 mvme68k, kernel O2S (GENERIC + `file-system PROCFS`, DDB). OS-9 specific settings: see os9-on-mvme147.md. Framebuffer, keyboard, mouse and X11 on the framebuffer (kernel O2SFB, drivers, xorg.conf): see framebuffer.md.
 
@@ -15,7 +15,7 @@ Plain text, one `KEYWORD value` per line, `#` starts a comment; the value ends a
 | `TURBO` | 0/1 | `1` | Maximum speed; timers follow the effective frequency. F12 toggles it at run time. Forced off while 147Bug runs (PC in its ROM FF800000-FF83FFFF, or supervisor PC below $8000 where it runs code copied into RAM, since s36), while the UI is shown, and always with TRACE_MODE (F12 ignored). |
 | `FPU` | 68881/68882 | `68882` | Selects the FSAVE frame sizes (NetBSD identifies the model from them). Changing it requires a RESET. Default without the line: compile-time `MC68882` in fpu881.c. |
 | `PUTEST` | 0/1 | `1` | Sets PCC PURESET at power-up and RESET: 147Bug runs its CPU/FPU/MMU confidence test. |
-| `SERIAL_BAUD` | baud, 0 | `115200` (or `76800`) | Character timing for the 4 ports (default 19200). 0 = instantaneous. Independent of the speed the guest programs. Read at every character: a change made in the UI applies from the next character, no restart. `1200` (in the UI list since s58) lets the unpatched NetBSD 11.1 GENERIC boot at CPUFREQ 33 MHz (zsc race, see netbsd-11.1-zsc-race.md); raise it again once the kernel is up. |
+| `SERIAL_BAUD` | baud, 0 | `115200` (or `76800`) | Character timing for the 4 ports (default 19200). 0 = instantaneous. Independent of the speed the guest programs. Read at every character: a change made in the UI applies from the next character, no restart. `1200` (in the UI list since s58) lets the unpatched NetBSD 11.1 GENERIC boot at CPUFREQ 33 MHz (zsc race, see netbsd-11.1-zsc-race.md); raise it again once the kernel is up. Since s72 (exact character times) the unpatched GENERIC boots at 1200, 9600 and 19200 in normal and turbo mode, and crashes above. |
 | `CTRLH` | 0/1 | `1` | SDL terminal keyboard only: the Backspace key gives ^H ($08); CTRLH 1 swaps ^H and DEL so that it gives DEL ($7F), like a host terminal on the pty (NetBSD erase `^?`, OS-9 `bsp=7F`, RomBug `rc`). The pty input is never changed (s48; the s45 swap on the pty was reverted). |
 | `CLOCK` | 0/1 | `1` | Synchronise the MK48T02 with the host clock (written in UTC, see section 4). |
 | `RTC_BASE` | 1968/1900 | `1968` (NetBSD), `1900` (OS-9) | Year base of the MK48T02 year register (s41). Forced to 1968 in TRACE_MODE. |
@@ -102,7 +102,7 @@ Trace options, the frozen trace configuration and default file names are grouped
 | Option | File | Purpose |
 |---|---|---|
 | `TRACE_MODE` | build_options.h | One switch for a deterministic run: enables TRACE_HASH, RTC_FIXED, NET_OFF, and freezes the configuration (System_TraceConfig, applied after every config load and in the UI): turbo off (F12 ignored), `TRACE_CPUFREQ` (MHz; 200 for the current reference), `TRACE_RAM_KB` 32 MB, `TRACE_RAML_KB` 0, the 4 serial ports on SDL only, `TRACE_SERIAL_BAUD` if defined, RTC_BASE 1968, no framebuffer (s59), and `TRACE_ROM_BANK1` / `TRACE_ROM_BANK2` if defined (otherwise the ROM_BANKx lines of the config: the reference was recorded with 147Bug 2.42 and vxbbe2). A "TRACE_MODE: …" line is printed on stderr and the title shows "(trace)". Still required from the user: no keyboard input, disks and config not saved between runs. |
-| `TRACE_HASH` | build_options.h | Deterministic CPU trace (FNV-1a of PC, SR, D0-A7, cycles; code in system.c / cpu30_exec.c). Defaults `TRACE_FILE_DEFAULT`, `TRACE_REF_DEFAULT`, `TRACE_SHIFT_DEFAULT`; env `MVME_TRACE_FILE`, `_SHIFT`, `_REF`, `_FROM`, `_TO` take precedence. To record a new reference, disable the comparison (`MVME_TRACE_REF=/nonexistent`), then copy the output file to the reference path and run again to compare. The reference was regenerated after s44 (MK48T02 READ bit). |
+| `TRACE_HASH` | build_options.h | Deterministic CPU trace (FNV-1a of PC, SR, D0-A7, cycles; code in system.c / cpu30_exec.c). Defaults `TRACE_FILE_DEFAULT`, `TRACE_REF_DEFAULT`, `TRACE_SHIFT_DEFAULT`; env `MVME_TRACE_FILE`, `_SHIFT`, `_REF`, `_FROM`, `_TO` take precedence. To record a new reference, disable the comparison (`MVME_TRACE_REF=/nonexistent`), then copy the output file to the reference path and run again to compare. Current reference: regenerated 2026-12-16 after s73 (serial scheduler: the s69 reference of 122 lines diverged at line 7, in 147Bug, as expected): 147Bug 2.42, 200 MHz, kernel with the zs fix only (no framebuffer, 4 KB pages), reference disk images and a config file with disks in RAM copy (selected with `CONFIG_FILE_DEFAULT`), up to `login:`, 121 lines, checked identical on a second run. |
 | `RTC_FIXED` | build_options.h | Clock starts at a fixed date (1795608000 = 2026-11-25 12:00 UTC) and follows emulated time. **Must be off in normal use** (otherwise the date is frozen at every boot). |
 | `NET_OFF` | build_options.h | No libslirp engine: the wire is empty. |
 | `BUG_FREQ_MAX` | build_options.h | **On by default** (s66, 25000000 Hz): frequency cap while 147Bug runs (section 1, 147Bug 2.43 note). Not applied in TRACE_MODE. Comment it out to run 147Bug at CPUFREQ. |
@@ -198,7 +198,7 @@ Notes:
 | Time off by the UTC offset | `localtime_r` in io.c | `gmtime_r` + /etc/localtime |
 | `mount_procfs: Operation not supported by device` | Module not usable with the custom kernel | `file-system PROCFS` in the kernel |
 | Same kernel version string after a rebuild | Kernel not reconfigured or not copied under the booted name | `config`, rebuild, copy to `netbsd-O2S` |
-| Unpatched GENERIC 11.1: `bad kernel read/write access at 0x14` while zsc1 attaches | Kernel race (zshard_shared calls zsc_intr_hard for a half-attached zsc1 when the console TxIP arrives); timing dependent, expected on real hardware too | Kernel fix PR port-mvme68k/61075; or `SERIAL_BAUD 1200` at 33 MHz during the boot |
+| Unpatched GENERIC 11.1: `bad kernel read/write access at 0x14` while zsc1 attaches | Kernel race (autoconfiguration at IPL 0: zshard_shared calls zsc_intr_hard for a half-attached zsc1 when the console TxIP arrives); timing dependent, seen on real hardware too | Upstream SPL fix (next NetBSD release) or PR port-mvme68k/61075; or `SERIAL_BAUD` 19200 or lower during the boot (s72) |
 | `HALT state` after RESET under NetBSD | (fixed in s14) devices kept NetBSD's state | Io_Reset resets PCC, VMEchip, SCC |
 | CD-ROM: `fhtovp: bread error 22`, end of the disc unreadable, `disklabel cd0` shows 131073 sectors | (fixed in s19) READ DISC INFORMATION (0x51) refused: NetBSD's cd(4) then uses a wrong size. Only the end of the image was affected (sets readable, `installation/` not) | READ DISC INFORMATION and READ TRACK INFORMATION (0x52) implemented in scsi_cdrom.c |
 | Polled SCSI software hangs after a Select-and-Transfer, or reads truncated data (OS-9 hs booter) | (fixed in s46 / s47) ending 0x85 suppressed when IDI = 0; 12-byte look-ahead in polled mode | scsi.c, see os9-on-mvme147.md |
@@ -214,6 +214,8 @@ Notes:
 | SDL terminal prints `6;1H`, `24;1HK`… (top, vi) while screen on the pty is fine | The VT100 terminal received `ESC [ ? 2 l` and switched to VT52 mode (sender not identified yet) | `printf '\033<'` in that terminal; see framebuffer.md section 4 |
 | startx shows nothing, no Xorg.0.log | `/usr/X11R7/bin/X` is Xvfb in the mvme68k release | Install the Em68030 Xorg (framebuffer.md 2.4) |
 | ttyE0 console without keyboard after X exits | X opened `/dev/wskbd0` directly, which detaches it from the keyboard mux | `/dev/wskbd` (link to wsmux1) in xorg.conf; `wsmuxctl -f /dev/wsmux1 -a wskbd0` |
+| Console slow (a third of SERIAL_BAUD), FTP about 150 KB/s, CPU about 20 MHz in turbo | (fixed in s72 / s73) the turbo idle rule paced the CPU at nominal speed between interrupts; at that speed NetBSD could not refill the one-byte SCC buffer within a character time | Serial and LANCE activity count as I/O wait (`io_wait`), like SCSI: `cat` of 60 KB at 115200 in 5.4 s, FTP from the Mac at 1.16 MiB/s (10 Mbit/s line) |
+| Paste into vi loses characters, bells (^G) | NetBSD (imaxbel: tty input queue full) does not deassert RTS in that case (no RTS change seen during the paste); the emulator side is lossless (`cat > file` gets everything) | Paste with `cat > file`, then edit |
 | Framebuffer window dims after ~3 s without activity | (fixed in s62) macOS dims a window not presented for a while | fb.c presents at every pass |
 
 ## 7. Reference timings (turbo)
@@ -229,6 +231,8 @@ Notes:
 | `make depend` GENERIC, from an xterm displayed on the Mac (X11 over slirp), s51 | 1200.57 s (867.89 user, 308.98 sys) |
 | `make` GENERIC, same xterm, s51 | 6088.22 s (5314.45 user, 743.41 sys) |
 | `dd` of the CD-ROM | ~2.9 MB/s |
+| `cat` of a 60 KB file on the SDL console at 115200 (s72) | 5.4 s (before: 15-20 s) |
+| FTP get from the Mac (pyftpdlib on 10.0.2.2), 5.9 MB (s73) | 1.16 MiB/s, the 10 Mbit/s of the LANCE (before: 148 KB/s) |
 | gdb 15.1 with Python, full build (2026-12-08, patched kernel: network + 3 GB RAM, 8 KB pages) | ~17 h 45 (QEMU virt68k: ~2 h 15); resulting binary (160 MB) identical to the QEMU build |
 
 The 2026-11-30 run (s51) shows no performance drift; the remote X display costs almost nothing, so the LANCE emulation is efficient.
