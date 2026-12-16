@@ -1,6 +1,6 @@
-# GoMvme147: framebuffer, keyboard and mouse (s59-s64, drivers drv59-drv61, 2026-12-03)
+# GoMvme147: framebuffer, keyboard and mouse (s59-s64, s68, drivers drv59-drv62, 2026-12-11)
 
-Virtual display and input devices with the same registers as the Em68030 emulator (hha0x617, FramebufferDevice / InputDevice), for the NetBSD guest drivers of Em68030-Guest-NetBSD (`em68030fb.c`, `em68030kbd.c`, `em68030mouse.c` + kernel patches). Emulator code: fb.c / fb.h, with small hooks in bus.c, mem30.c, system.c, main.c, ui.c. Validated 2026-12-03: NetBSD 11.1 kernel O2SFB (O2S + framebuffer drivers + SYSV IPC), console login on ttyE0, Xorg (wsfb) with ctwm, xterm, xclock, xeyes, in 1024x768x8 and 1024x768x16, French Mac keyboard, absolute mouse, host clipboard paste.
+Virtual display and input devices with the same registers as the Em68030 emulator (hha0x617, FramebufferDevice / InputDevice), for the NetBSD guest drivers of Em68030-Guest-NetBSD (`em68030fb.c`, `em68030kbd.c`, `em68030mouse.c` + kernel patches). Emulator code: fb.c / fb.h, with small hooks in bus.c, mem30.c, system.c, main.c, ui.c. Validated 2026-12-03: NetBSD 11.1 kernel O2SFB (O2S + framebuffer drivers + SYSV IPC), console login on ttyE0, Xorg (wsfb) with ctwm, xterm, xclock, xeyes, in 1024x768x8 and 1024x768x16, French Mac keyboard, absolute mouse, host clipboard paste. Mouse wheel (vertical and horizontal) added in s68 / drv62, validated 2026-12-11.
 
 ## 1. Emulator
 
@@ -21,7 +21,7 @@ Virtual display and input devices with the same registers as the Em68030 emulato
 
 EMFB, FFFE8000 (64 bytes): 00 MAGIC "EMFB"; 04 WIDTH.w; 06 HEIGHT.w; 08 BPP.b; 0A STRIDE.w; 0C VRAM_BASE.l; 10 VRAM_SIZE.l; 14 ENABLE.b (RW); 20 PAL_INDEX; 21 R; 22 G; 23 B (index incremented after B). Default palette: grey ramp (as Em68030), restored by System_Reset.
 
-EMKM, FFFE9000 (32 bytes): 00 MAGIC "EMKM"; 04 EVENT_COUNT (clamped 255); 05 EVENT_TYPE (1 key, 2 move, 3 button); 06 CODE.w (Linux KEY_* / BTN_*); 08 VALUE.w (0/1, or dx); 0A VALUE2.w (dy); 0C EVENT_ACK (write); 10 IRQ_ENABLE (stored, no interrupt); 11 IRQ_STATUS; 14/16 MOUSE_ABS_X/Y; 18 MOUSE_MODE (stored); 1C/1E screen size.
+EMKM, FFFE9000 (32 bytes): 00 MAGIC "EMKM"; 04 EVENT_COUNT (clamped 255); 05 EVENT_TYPE (1 key, 2 move, 3 button, 4 wheel since s68); 06 CODE.w (Linux KEY_* / BTN_*; 0 for move and wheel); 08 VALUE.w (0/1, dx, or wheel dz); 0A VALUE2.w (dy, or wheel dw); 0C EVENT_ACK (write); 10 IRQ_ENABLE (stored, no interrupt); 11 IRQ_STATUS; 14/16 MOUSE_ABS_X/Y; 18 MOUSE_MODE (stored); 1C/1E screen size. Wheel values use the wscons signs: dz < 0 up, > 0 down; dw < 0 left, > 0 right (signed steps, clamped to ±127). Type 4 is an extension of this emulator: the original Em68030 drivers skip it (unknown type).
 
 Accesses of 2 or 4 bytes are split into bytes in increasing address order (a long write at $20 sets index, R, G, B). The guest drivers poll at 100 Hz (callout): no interrupt is wired.
 
@@ -33,10 +33,11 @@ Accesses of 2 or 4 bytes are split into bytes in increasing address order (a lon
 
 ### Keyboard and mouse
 - Keys: SDL scancode (USB HID usage, physical position) -> Linux KEY_* (table in fb.c: letters, digits, punctuation, F1-F12, editing keys, arrows, keypad, 102ND, modifiers, GUI = META, Application = COMPOSE). em68030kbd sends codes <= 88 as AT set 1 and maps the extended ones. The physical position is sent: the guest chooses the layout (section 2.4). SDL auto-repeat ignored (the guest repeats). Focus lost: every pressed key released in the guest.
-- Mouse: each move updates MOUSE_ABS_X/Y (window -> framebuffer coordinates, clamped) and pushes a move event with the delta (relative wsmouse, gpm). Buttons left / right / middle -> BTN_LEFT 0x110 / BTN_RIGHT 0x111 / BTN_MIDDLE 0x112. Wheel not transmitted (no register).
+- Mouse: each move updates MOUSE_ABS_X/Y (window -> framebuffer coordinates, clamped) and pushes a move event with the delta (relative wsmouse, gpm). Buttons left / right / middle -> BTN_LEFT 0x110 / BTN_RIGHT 0x111 / BTN_MIDDLE 0x112.
+- Wheel (s68, `mouse_wheel` in fb.c): `SDL_EVENT_MOUSE_WHEEL` -> event type 4. The pointer position is updated first (outside grab), so X scrolls the window under the cursor. Fractional values (trackpads) are accumulated until a whole step. SDL y > 0 (up) gives dz = -y; SDL x gives dw = x. By default the guest scrolls like the host, macOS "natural" scrolling included; `#define FB_WHEEL_PHYSICAL` (fb.c, commented out) sends the physical direction of the wheel instead (SDL `direction` FLIPPED undone). Wheel events are dropped like moves when the FIFO is nearly full.
 - Ctrl+Alt+G: grab the mouse (SDL relative mode, deltas from xrel/yrel, absolute position accumulated); again or focus lost to release; shown in the window title.
 - Ctrl+Shift+V: paste the host clipboard (UTF-8) as key events; pressed keys are released first. Since s64 each character becomes the key + Shift / Option (sent as right Alt = AltGr) that types it in the **host** layout (`SDL_GetScancodeFromKey`), so the guest must use the same layout as the host (fr / mac on a French Mac); US table as fallback for ASCII; characters that need a dead key on the host (ê, ë…) are skipped (count on stderr). Before s64 a US table was used: wrong characters with an AZERTY guest. Validated host -> NetBSD.
-- Event FIFO: 4096 entries, single producer (main thread) / single consumer (emulation thread), SDL atomics; moves dropped when fewer than 64 entries are free; a long paste is truncated with a message.
+- Event FIFO: 4096 entries, single producer (main thread) / single consumer (emulation thread), SDL atomics; moves and wheel steps dropped when fewer than 64 entries are free; a long paste is truncated with a message.
 
 ## 2. NetBSD guest
 
@@ -50,12 +51,14 @@ Accesses of 2 or 4 bytes are split into bytes in increasing address order (a lon
   ```
 - dmesg: `emkbd0 … wskbd0 at emkbd0 mux 1`, `emmouse0 … wsmouse0 / wsmouse1 at emmouse0 mux 0`, `genfb0 at mainbus0 …: Em68030 framebuffer 1024x768x8`, `genfb0: stride=1024 vram=0x30000000 size=0xc0000`, `wsdisplay0 at genfb0 kbdmux 1`. The "address 0xfffe0000" printed by mainbus is cosmetic.
 
-### 2.2 Driver changes (drv59-drv61, relative to Em68030-Guest-NetBSD)
+### 2.2 Driver changes (drv59-drv62, relative to Em68030-Guest-NetBSD)
 | File | Change | Why |
 |---|---|---|
 | em68030fb.c | genfb colormap callback (`cmap_callback` property, `genfb_emfb_set_mapreg` writes PAL_INDEX / R / G / B under splhigh) | 8 bpp: genfb loads its r3g3b2 palette at attach (console in colour) and WSDISPLAYIO_PUTCMAP from X reaches the hardware; no effect in 16 / 32 bpp |
 | em68030mouse.c | open counter shared by the absolute and the relative wsmouse; the poll callout stops only when the last one is closed | X probes `/dev/wsmouse` (open + close of the mux, hence of wsmouse1): the close stopped the absolute position polling and the X cursor moved only on clicks |
 | em68030kbd.c | `emkbd_read_event` returns -1 for an empty FIFO; up to 64 events per tick whatever their type; the poll callout always runs; enable / disable ignored | the FIFO also carries the mouse events: only one mouse event per tick was handled and the following keys waited; disabling the keyboard stopped the mouse buttons too |
+| em68030kbd.c (drv62) | event type 4 (`EMKM_EVENT_WHEEL`): VALUE = dz, VALUE2 = dw, forwarded to `emmouse_wheel_input()` | mouse wheel |
+| em68030mouse.c (drv62) | `emmouse_wheel_input(dz, dw)`: `wsmouse_input()` on wsmouse0 with the current absolute position (flags ABSOLUTE_X / ABSOLUTE_Y, z and w as deltas) and on wsmouse1 (DELTA); wscons emits `DELTA_Z` / `DELTA_W` | mouse wheel; X reads only wsmouse0, so no step is counted twice |
 
 ### 2.3 Device nodes and console login
 MAKEDEV of mvme68k does not know wscons (no `wscons`, `wskbd`, `wsmux` targets): create the nodes by hand (majors of the majors.ws patch):
@@ -129,6 +132,7 @@ The SDL serial terminals of the emulator send the Latin-1 byte of the key but di
       Driver      "mouse"
       Option      "Protocol" "wsmouse"
       Option      "Device"   "/dev/wsmouse0"
+      Option      "ZAxisMapping" "4 5 6 7"
   EndSection
   Section "Device"
       Identifier  "Card0"
@@ -149,6 +153,7 @@ The SDL serial terminals of the emulator send the Latin-1 byte of the key but di
   ```
 - Keyboard through the mux `/dev/wskbd`, never `/dev/wskbd0`: a direct open of wskbd0 detaches it from the keyboard mux of wsdisplay and the close does not reattach it, so the ttyE0 console had no keyboard after X exited. Recovery: `wsmuxctl -f /dev/wsmux1 -a wskbd0` (`-l` lists the members).
 - Mouse: `/dev/wsmouse0` (absolute, alone), not the mux `/dev/wsmouse`, which would mix it with the relative wsmouse1.
+- Wheel (drv62): `Option "ZAxisMapping" "4 5 6 7"` makes xf86-input-mouse turn dz < 0 / > 0 into buttons 4 / 5 (up / down) and dw < 0 / > 0 into buttons 6 / 7 (left / right): xterm scrollback, browsers, etc. Check with `xev` (ButtonPress 4 / 5). Without the option the wheel steps are ignored by X.
 - `ShadowFB false` (validated 2026-12-03): X draws directly in the VRAM instead of a copy in RAM followed by a copy to the framebuffer; the VRAM is as fast as the RAM here (s63). The log shows `Option "ShadowFB" "false"` and no `shadow` module.
   Measured with x11perf, 16 bpp, s63 (per second, shadow -> no shadow): 100x100 rectangle 3 800 -> 3 960 (+4 %); Char16 k14 34 800 -> 44 500 (+28 %); scroll 500x500 522 -> 486 (-7 %); copy window to window 500x500 507 -> 475 (-6 %); PutImage 100x100 906 -> 1 010 (+11 %). Text, the common case, gains most; copies inside the VRAM lose a little (every VRAM write goes through putData30, not the inline put30, and the shadow update may partly fall outside the x11perf timing). Kept: ShadowFB false (also saves the 1.5 MB shadow copy).
 - First test: `Xorg :0 -retro &` (grey stipple and X cursor), then `startx`.
@@ -158,13 +163,15 @@ The SDL serial terminals of the emulator send the Latin-1 byte of the key but di
 - serial.c (s61, s62): the RTS/CTS flow control towards the guest applies only while DTR is asserted. When NetBSD halts it drops DTR and RTS (WR5 EA -> 68) and leaves WR1 / WR3 as they are; 147Bug drives neither, so its keyboard (SDL and pty) was blocked after `shutdown -h now`.
 - system.c: `System want … ` line ends with a newline (the framebuffer line no longer splits it).
 - mem30.c (s63): `pc30_lookup_w` returns the flags of the entry (`PC30_WATCH`, `PC30_VRAM`) instead of a bool.
+- main.c (s67): the SDL terminals of Serial 1-3 were created as ADM terminals (kind 2, from the CP/M emulator): no CSI parsing (`13CK` on backspace, `29D`) and ADM cursor key codes. The four terminals are now VT100 (see configuration-guide.md, known pitfalls).
 
 ## 4. Open points
 - SDL terminals: a VT100 terminal that receives `ESC [ ? 2 l` (DECANM) switches to VT52 mode and stays there (`ESC [` then printed as text, e.g. `6;1H` under top); screen on the pty is not affected. Recovery: `printf '\033<'` in that terminal. The program that sends it is not identified yet (`fprintf` in csi_mode case 2, or `LC_ALL=C grep -ao $'\e\\[?[0-9;]*[hl]' console_dump.txt | sort | uniq -c`).
-- Mouse wheel and IRQ of EMKM not implemented (no register / polling drivers).
+- IRQ of EMKM not implemented (polling drivers).
 
 ## 5. Validation
 1. FRAMEBUFFER none: TRACE_MODE hash identical to the reference (to confirm).
 2. 147Bug: `md FFFE8000` (EMFB magic), `md FFFE9000`; keyboard back at the prompt after `shutdown -h now`.
 3. NetBSD O2SFB: dmesg as in 2.1, login on ttyE0, `Xorg :0 -retro`, startx with ctwm / xterm / xclock / xeyes, 8 and 16 bpp, cursor follows without clicks, console keyboard back after X exits, no dimming.
 4. 2026-12-03 evening: hp300 Xorg 1.21.1.25 + Em68030 kbd_drv.so, ShadowFB false, 16 bpp, fr / mac with arrows, Cmd and Option, accents in X, paste host -> guest in AZERTY; wscons console in fr + mac mapfile.
+5. 2026-12-11 (s68, drv62): mouse wheel in X with `ZAxisMapping "4 5 6 7"`, validated by the user.
