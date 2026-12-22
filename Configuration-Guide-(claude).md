@@ -1,10 +1,10 @@
-# GoMvme147 + NetBSD 11.1: configuration guide (2026-11-27, updated 2026-12-18, s83)
+# GoMvme147 + NetBSD 11.1: configuration guide (2026-11-27, updated 2026-12-22, s84)
 
 A summary of the emulator and guest settings that give a stable, fast system. Measured on a Mac M4 (gcc 15.2 -O3 -flto), NetBSD 11.1 mvme68k, kernel O2S (GENERIC + `file-system PROCFS`, DDB). OS-9 specific settings: see os9-on-mvme147.md. Linux/m68k (mainline kernel, Debian ports root): see claude/linux-on-mvme147.md. Framebuffer, keyboard, mouse and X11 on the framebuffer (kernel O2SFB, drivers, xorg.conf): see framebuffer.md.
 
 ## 1. Emulator configuration file
 
-Plain text, one `KEYWORD value` per line, `#` starts a comment; the value ends at the first space (no spaces in paths or lists), except `LINUX_CMDLINE`, which takes the rest of the line (s82). Edited by hand, or from the configuration UI, which covers every keyword except BRAM (section 1.1; "Save Config" rewrites the whole file, including BRAM). The file loaded at start-up is `CONFIG_FILE_DEFAULT` of build_options.h (`~` expanded; `CONFIG_FILE_FALLBACK` if the expansion fails, s45): keep one file per guest (NetBSD, OS-9, Linux, trace), since Save Config writes the BRAM.
+Plain text, one `KEYWORD value` per line, `#` starts a comment; the value ends at the first space (no spaces in paths or lists), except `LINUX_CMDLINE`, which takes the rest of the line (s82). Edited by hand, or from the configuration UI, which covers every keyword except BRAM (section 1.1; "Save Config" rewrites the whole file, including BRAM). The file loaded at start-up is `CONFIG_FILE_DEFAULT` of build_options.h (`~` expanded; `CONFIG_FILE_FALLBACK` if the expansion fails, s45), or the file named by the environment variable `MVME_CONFIG` (s84, takes precedence): keep one file per guest (NetBSD, OS-9, Linux, trace), since Save Config writes the BRAM.
 
 | Keyword | Values | Recommended | Notes |
 |---|---|---|---|
@@ -18,7 +18,8 @@ Plain text, one `KEYWORD value` per line, `#` starts a comment; the value ends a
 | `SERIAL_BAUD` | baud, 0 | `115200` (or `76800`) | Character timing for the 4 ports (default 19200). 0 = instantaneous. Independent of the speed the guest programs. Read at every character: a change made in the UI applies from the next character, no restart. `1200` (in the UI list since s58) lets the unpatched NetBSD 11.1 GENERIC boot at CPUFREQ 33 MHz (zsc race, see netbsd-11.1-zsc-race.md); raise it again once the kernel is up. Since s72 (exact character times) the unpatched GENERIC boots at 1200, 9600 and 19200 in normal and turbo mode, and crashes above. |
 | `CTRLH` | 0/1 | `1` | SDL terminal keyboard only: the Backspace key gives ^H ($08); CTRLH 1 swaps ^H and DEL so that it gives DEL ($7F), like a host terminal on the pty (NetBSD erase `^?`, OS-9 `bsp=7F`, RomBug `rc`). The pty input is never changed (s48; the s45 swap on the pty was reverted). |
 | `CLOCK` | 0/1 | `1` | Synchronise the MK48T02 with the host clock (written in UTC, see section 4). |
-| `RTC_BASE` | year 1900..2099 | `1968` (NetBSD), `1970` (Linux), `1900` (OS-9) | Year base of the MK48T02 year register (s41; any year since s75): register = year - base, clamped to 0..99; 1900 keeps the OS-9 convention (year % 100, 00-69 read as 20xx). Linux (rtc-m48t59 on MVME147) counts from 1970: with 1968 it shows the year + 2. Out-of-range values are ignored (stderr). The UI button cycles 1968 / 1970 / 1900; another year from the file is shown as is. Forced to 1968 in TRACE_MODE. |
+| `RTC_BASE` | year 1900..2099 | `1968` (NetBSD), `1970` (Linux), `1900` (OS-9) | Year base of the MK48T02 year register (s41; any year since s75): register = year - base, clamped to 0..99; 1900 keeps the OS-9 convention (year % 100, 00-69 read as 20xx). Linux (rtc-m48t59 on MVME147) counts from 1970: with 1968 it shows the year + 2. Out-of-range values are ignored (stderr). The UI button cycles 1968 / 1970 / 1900; another year from the file is shown as is. In TRACE_MODE taken from the configuration file since s84 (forced to 1968 before). |
+| `RTC_FIXED_DATE` | seconds since 1970, or `YYYY-MM-DD` | (none) | s84. Start date of the clock in RTC_FIXED / TRACE_MODE builds only (00:00 UTC for a date), instead of `RTC_FIXED` of build_options.h (2026-11-25 12:00 UTC). For a reference whose disk holds files dated after RTC_FIXED: the Linux reference uses `2027-01-01` (the root password of the Debian disk was changed after 2026-11-25, `unix_chkpwd` refused the account). Ignored in normal builds; written back by Save Config only when set. |
 | `ROM_BANK1` | path | `~/MVME/Roms/bug242_147.bin` | Image file of the first ROM bank FF800000-FF9FFFFF (147Bug socket), s51. Raw bytes in 68k order, at most 2 MB (larger: truncated). The bank is a 2 MB buffer filled with FF, then loaded. No line or unreadable file: empty bank, reads FF (the reset vectors are then FFFFFFFF: no boot). |
 | `ROM_BANK2` | path | `~/MVME/Roms/vxbbe2.bin` (NetBSD), `…/ROMBUG/rombugger` (OS-9) | Same for the secondary bank FFA00000-FFBFFFFF (VxWorks boot ROM, OS-9 RomBug + ROM bootfile). Replaces `ROM2` (s39-s50, images compiled in from Roms/*.h). |
 | `SERIAL_A`…`_D` | `PS[link]` | `10/Users/…/tty147_A` | P = pty (1/0), S = SDL window (1/0), then the optional pty symlink path. pty alone is faster than pty + SDL. |
@@ -31,7 +32,7 @@ Plain text, one `KEYWORD value` per line, `#` starts a comment; the value ends a
 | `NET_SLIRP_HOSTNAME` | name | `mvme147` | Host name given to the guest by the slirp DHCP server (1-32 letters, digits, `-`, `.`). Default: `NET_SLIRP_HOSTNAME` of net.h. Applied at the next start (s53). |
 | `NET_HOSTFWD_TCP` | `h:g[,h:g…]` or `none` | `2323:23,2222:22` | Host port h forwarded to guest port g on the fixed guest address 10.0.2.15; no spaces; at most 16. Default: `NET_HOSTFWD_TCP` of net.h. Applied at the next start (s53). A host port already taken (e.g. by a QEMU on the same Mac) gives `NET slirp: cannot forward` on stderr. |
 | `NET_HOSTFWD_UDP` | same | `none` | Same for UDP. |
-| `LINUX_BOOT` | 0/1 | `0` (`1` in the Linux config) | s82 (was `#define LINUX_DIRECT`, s80): 1 = at every reset Linux is staged and started directly, 147Bug never runs. No line: 0. Forced to 0 in TRACE_MODE. Failure (kernel missing…): stderr, 147Bug starts. |
+| `LINUX_BOOT` | 0/1 | `0` (`1` in the Linux config) | s82 (was `#define LINUX_DIRECT`, s80): 1 = at every reset Linux is staged and started directly, 147Bug never runs. No line: 0. Used in TRACE_MODE too since s84 (Linux reference; forced to 0 before); there the bootinfo random seed (BI_RNG_SEED) is fixed. Failure (kernel missing…): stderr, 147Bug starts. |
 | `LINUX_KERNEL` | path | `~/MVME/Linux/vmlinuxfb` | Uncompressed ELF vmlinux (gzipped refused). No line: `LINUX_KERNEL` of build_options.h. Also used by the debugger command `linux [go]`. |
 | `LINUX_INITRD` | path, `none` | `none` | initramfs (cpio.gz). No line: `LINUX_INITRD` of build_options.h. |
 | `LINUX_CMDLINE` | rest of the line | `earlyprintk keep_bootcon console=tty0 lpj=48640 root=/dev/sda rw` | Kernel command line (255 characters max), spaces allowed (trailing spaces trimmed). No line: `LINUX_CMDLINE` of build_options.h. |
@@ -74,7 +75,7 @@ Every path accepts `~` or `~/...` (expanded with $HOME): config file, LUNn image
 - net.c: `net_ssize_t` = `slirp_ssize_t` from libslirp 4.9.0 (macOS 4.9.x), `ssize_t` before (4.7.0 has no slirp_ssize_t); `slirp_pollfds_fill_socket` is used from 4.9.0, `slirp_pollfds_fill` before.
 - main.c / system.c: no more `<wordexp.h>`.
 - s59: one more source file, fb.c (add it to the project / Makefile).
-- s74: one more source file, linux.c (Linux loader; always compiled since s82).
+- s74: one more source file, linux.c (Linux loader; always compiled since s82). s84: added to GoMvme147/Build/Makefile (it was missing, the command-line build failed), with `-lm` and a `regress` target; the Makefile-Linux / -Mac-gcc / -Mac-clang / -NetBSD variants still lack fb.c and linux.c. tools/regress.sh builds without these Makefiles.
 - Serial flow control (s62): RTS/CTS towards the guest applies only while DTR is asserted (NetBSD with crtscts); 147Bug, which drives neither, is never blocked.
 - Validated by the user (2026-12-01, s57): Debian (kernel 6.1, arm64, UTM on the Mac): build, NetBSD guest `make kern_tc.o`, pty reconnection with screen; Ubuntu 24.04 x86_64 (GNOME, Wayland): runs, remote X display (section 5); Debian x86_64 with a plain X server: remote X display worked as on the Mac.
 
@@ -105,17 +106,19 @@ Display only: NetBSD calibrates DELAY() itself and ignores 0743. **Avoid CPUFREQ
 
 Fix (s66): `BUG_FREQ_MAX` in build_options.h (25000000). While 147Bug runs (same test as the turbo cut: PC in FF800000-FF83FFFF, or supervisor PC below $8000), the emulation thread uses min(CPUFREQ, BUG_FREQ_MAX) for the slice length and the PCC time base; NetBSD and other code run at CPUFREQ. 147Bug then sees a 33 MHz 68030, consistent with a real MVME147. Not applied in TRACE_MODE (the reference hash was recorded at 200 MHz with 2.42). With the cap commented out, run 147Bug 2.43 with CPUFREQ at 30 MHz or less, or use 2.42.
 
+Correction (s84): the time-out is calibrated for the CPU speed of a real board, so it also expires with RTC_FIXED, where the MK48T02 follows emulated time: 147Bug 2.50 at 200 MHz in TRACE_MODE reports "MK48T02 (RTC) not working properly" and "CPU running at 0 MHz" (any RTC_BASE, RAML or BRAM). The cause is the CPU / RTC speed ratio, not only host versus emulated time. Rule for the regression references: a reference that runs 147Bug 2.43 or later needs CPUFREQ ≤ 30 MHz in its configuration file (netbsd-bug250 runs at 25 MHz). A Linux direct-boot reference is not affected (147Bug never runs).
+
 ## 2. Compile-time options (all off by default)
 
 Trace options, the frozen trace configuration and default file names are grouped in **build_options.h** (included by system.h, since s17/s18).
 
 | Option | File | Purpose |
 |---|---|---|
-| `TRACE_MODE` | build_options.h | One switch for a deterministic run: enables TRACE_HASH, RTC_FIXED, NET_OFF, and freezes the configuration (System_TraceConfig, applied after every config load and in the UI): turbo off (F12 ignored), `TRACE_CPUFREQ` (MHz; 200 for the current reference), `TRACE_RAM_KB` 32 MB, `TRACE_RAML_KB` 0, the 4 serial ports on SDL only, `TRACE_SERIAL_BAUD` if defined, RTC_BASE 1968, no framebuffer (s59), and `TRACE_ROM_BANK1` / `TRACE_ROM_BANK2` if defined (otherwise the ROM_BANKx lines of the config: the reference was recorded with 147Bug 2.42 and vxbbe2). A "TRACE_MODE: …" line is printed on stderr and the title shows "(trace)". Still required from the user: no keyboard input, disks and config not saved between runs. |
-| `TRACE_HASH` | build_options.h | Deterministic CPU trace (FNV-1a of PC, SR, D0-A7, cycles; code in system.c / cpu30_exec.c). Defaults `TRACE_FILE_DEFAULT`, `TRACE_REF_DEFAULT`, `TRACE_SHIFT_DEFAULT`; env `MVME_TRACE_FILE`, `_SHIFT`, `_REF`, `_FROM`, `_TO` take precedence. To record a new reference, disable the comparison (`MVME_TRACE_REF=/nonexistent`), then copy the output file to the reference path and run again to compare. Current reference: regenerated 2026-12-17 after s76 (format B bus error frame: +$02 now holds the PC of the faulted instruction; the s73 reference of 121 lines diverged at line 3 with the same n / PC / state and fewer cycles: the 147Bug power-up test, which provokes bus errors, takes a slightly different path; its tests still pass): 147Bug 2.42, 200 MHz, kernel with the zs fix only (no framebuffer, 4 KB pages), reference disk images and a config file with disks in RAM copy (selected with `CONFIG_FILE_DEFAULT`), up to `login:`, 124 lines, checked identical on a second run. |
-| `RTC_FIXED` | build_options.h | Clock starts at a fixed date (1795608000 = 2026-11-25 12:00 UTC) and follows emulated time. **Must be off in normal use** (otherwise the date is frozen at every boot). |
+| `TRACE_MODE` | build_options.h | One switch for a deterministic run: enables TRACE_HASH, RTC_FIXED, NET_OFF, and forces what would make a run non-deterministic (System_TraceConfig, applied after every config load and in the UI): turbo off (F12 ignored), no framebuffer, disks in RAM copy (SCSIMODE 0), the 4 serial ports on SDL only. Since s84 everything else (CPUFREQ, RAM, RAML, ROM banks, RTC_BASE, SERIAL_BAUD, LINUX_*) comes from the configuration file of each reference, chosen with `MVME_CONFIG`; the overrides `TRACE_CPUFREQ`, `TRACE_RAM_KB`, `TRACE_RAML_KB`, `TRACE_RTC_BASE`, `TRACE_SERIAL_BAUD`, `TRACE_ROM_BANK1` / `_2` are commented out and only force a value when defined. The UI keeps the values of the loaded file. A "TRACE_MODE: …" line (frequency, RAM, VME RAM, baud, Linux boot) is printed on stderr and the title shows "(trace)". Console input only through `MVME_TRACE_SEND` (no keyboard). Regression runs: section 2.1. |
+| `TRACE_HASH` | build_options.h | Deterministic CPU trace (code in system.c / cpu30_exec.c): since s84 the state (PC, SR, D0-A7, cycles) is mixed at every instruction into 4 independent FNV-1a lanes, two 32-bit values per 64-bit step, combined into `h=` only at check lines (one chain of 19 dependent multiplies cost about a third of the run time: 46 → 62-66 MIPS on the M4). A check line every 2^SHIFT passes: `n= cyc= pc= sr= h= x=`. Defaults `TRACE_FILE_DEFAULT`, `TRACE_REF_DEFAULT`, `TRACE_SHIFT_DEFAULT`; environment variables of section 2.1 take precedence. References recorded before s84 (ref5 and older) differ on `h=` only. Current references: section 2.1. |
+| `RTC_FIXED` | build_options.h | Clock starts at a fixed date (1795608000 = 2026-11-25 12:00 UTC, or the `RTC_FIXED_DATE` line of the configuration file, s84) and follows emulated time. **Must be off in normal use** (otherwise the date is frozen at every boot). |
 | `NET_OFF` | build_options.h | No libslirp engine: the wire is empty. |
-| `BUG_FREQ_MAX` | build_options.h | **On by default** (s66, 25000000 Hz): frequency cap while 147Bug runs (section 1, 147Bug 2.43 note). Not applied in TRACE_MODE. Comment it out to run 147Bug at CPUFREQ. |
+| `BUG_FREQ_MAX` | build_options.h | **On by default** (s66, 25000000 Hz): frequency cap while 147Bug runs (section 1, 147Bug 2.43 note). Not applied in TRACE_MODE: references with 147Bug 2.43+ set CPUFREQ ≤ 30 MHz instead. Comment it out to run 147Bug at CPUFREQ. |
 | `LINUX_KERNEL`, `LINUX_INITRD`, `LINUX_CMDLINE` | build_options.h | Since s82 only the defaults of the config lines of the same names (section 1); `LINUX_BOOT`, `LINUX_DIRECT` and `LINUX_MEM_MAX` are gone (config lines `LINUX_BOOT`, `LINUX_MEM_MAX`). The debugger command `linux [go]` (s74) is always available. See claude/linux-on-mvme147.md. |
 | `CONFIG_FILE_DEFAULT`, `CONFIG_FILE_FALLBACK` | build_options.h | Configuration file loaded at start-up (s45). |
 | `PROFILE_OPS`, `PROFILE_POLL`, `PROFILE_DOOP` | cpu30_exec.c | Opcode statistics, wait-loop finder, out-of-line doOp30 for Instruments. Output files `OPSTATS_FILE_DEFAULT` / `POLLSTATS_FILE_DEFAULT` (build_options.h) or env `MVME_OPSTATS` / `MVME_POLLSTATS`. |
@@ -127,6 +130,33 @@ Trace options, the frozen trace configuration and default file names are grouped
 | `DEBUG_VMECHIP` | vmechip.h | VMEchip register accesses on stderr (s50; before s50 always printed). "VME CHIP Initialized" and "SYSRESET demanded" are always shown. |
 | `DEBUG_CLOCK` | io.c | MK48T02 register accesses. |
 | `NET_SLIRP_*`, `NET_HOSTFWD_*`, `NET_PCAP_FILE` | net.h | slirp network 10.0.2.0/24 and guest address 10.0.2.15 (fixed), IPv6, TFTP, `NET_HOSTFWD_LOCALHOST_ONLY`, pcap capture. `NET_SLIRP_EMU` (on, s43): FTP PORT rewriting for active FTP. `NET_SLIRP_HOSTNAME` and `NET_HOSTFWD_TCP` / `_UDP` are only the defaults of the configuration lines of the same names (s53). |
+
+### 2.1 Regression run (s84, D1 + D3)
+
+`tools/regress.sh` (repository root, bash 3.2 and Linux, no `timeout` needed) builds the emulator with `-DTRACE_MODE` for each compiler (`-c "gcc clang"`, default `$CC` or `cc`; objects in `build/regress/<cc>/`, default `CFLAGS` `-O3 -fwrapv -fno-strict-aliasing`, SDL3 and libslirp through pkg-config or /usr/local), then replays every reference of `tools/regress.list` headless (SDL `dummy` video driver; `-w` shows the windows) and unpaced, and prints PASS / FAIL / TIMEOUT per reference; exit code 0 when all pass. `-R name` records `<ref>.new` (check it and its console dump, then rename it), `-B` skips the build, `-p` paces at real time. Logs and traces: `build/regress/logs/`. `make regress` in GoMvme147/Build runs it.
+
+Environment variables of a TRACE_MODE / TRACE_HASH run (set by the script):
+
+| Variable | Effect |
+|---|---|
+| `MVME_CONFIG` | configuration file of the run (also outside TRACE_MODE) |
+| `MVME_TRACE_FILE`, `_REF`, `_SHIFT`, `_FROM`, `_TO` | output trace, reference (`/nonexistent` = no comparison), one check line every 2^SHIFT passes, per-instruction window |
+| `MVME_TRACE_FAST=1` | no real-time pacing of the 1 ms slices. The time base is fixed and every device follows CPU cycles, so the trace is identical (checked against a paced run over 587 M passes); the run is only limited by the host |
+| `MVME_TRACE_EXIT=1` | quit when the run is decided: end of the reference (exit 0), first divergence (1), `MVME_TRACE_STOP` reached before the end of the reference (1), or stop / until reached while recording (0). Summary line `TRACE_HASH: PASS after N passes, L lines compared, T s host time (M MIPS)` |
+| `MVME_TRACE_STOP=N` | stop after N passes |
+| `MVME_TRACE_UNTIL=text` | stop at the next check line once the text has been written on the console (SCC1 A); ignored while comparing (the reference's end decides) |
+| `MVME_TRACE_SEND="expect\|send;…"` | scripted console input: each send is queued on the console input when its expect text has appeared, in order, from the emulation thread (deterministic). UNTIL is armed after the last send. Escapes in SEND and UNTIL: `\r \n \s \| \; \\` |
+
+`tools/regress.list`: one reference per line, `name config ref until stop shift timeout send` (`-` for none). Current references (all files in `~/MVME/Ref`, validated 2026-12-22 with Apple clang 21, references 1 also with gcc 15):
+
+| Name | Configuration | Until / send | Lines (shift 24) | Time on the M4 |
+|---|---|---|---|---|
+| netbsd-bug242 | mvme147_netbsd.config: 147Bug 2.42 + vxbbe2, 200 MHz, 32 MB, NetBSD2GO disks | stop 2063597568 (same end as ref5) | 123 (`mvme147_trace_hash_ref6.txt`) | 33 s, 66 MIPS |
+| netbsd-bug250 | mvme147_bug250.config: 147Bug 2.50, 25 MHz, same disks | `login:` | 113 (`trace_bug250.txt`) | 31 s |
+| os9 | mvme147_os9.config: RomBug in bank 2, 33 MHz, RTC_BASE 1900, NetBSD2GO_OS9.hpi | `RomBug:\|g\r;menu:\|hs\r`, then `$\s` | 5 (`trace_os9.txt`) | 2 s |
+| linux | mvme147_linux.config: LINUX_BOOT 1, vmlinuxfbser4, 200 MHz, 288 MB, debian-buildessential.hpi, `console=ttyS0,38400`, `RTC_FIXED_DATE 2027-01-01` | `login:` (getty on ttyS0 added in /etc/inittab of the frozen disk) | 109 (`trace_linux.txt`) | 31 s |
+
+ref6 was recorded from the code that passed ref5, and differs from ref5 on `h=` only (`diff` of the two files without the `h=` field is empty). Rules for a reference: frozen copies of the disks (loaded in RAM, never written; shut down cleanly before copying), a `DUMP_CONSOLE` in `~/MVME/Ref/*.console` to check the boot, CPUFREQ ≤ 30 MHz when 147Bug 2.43+ runs, a CPUFREQ high enough for the guest's own time-outs (the Linux reference at 25 MHz hit the udev varlink ping time-out), `RTC_FIXED_DATE` when the disk holds files dated after RTC_FIXED. Not yet integrated: test68k (guest program, `~/MVME/Ref/test68k_v4.c`, planned as a scripted NetBSD reference on a separate frozen disk) and the FPU unit tests.
 
 ## 3. NetBSD guest: console
 
@@ -235,6 +265,11 @@ Notes:
 | X11 (NetBSD or Linux): a large framebuffer paste into xterm freezes X (pointer stuck), then `UVM: pid … (X) … killed: out of swap` (NetBSD) | The X server queues the key events for the client without limit; xterm consumes about 400 characters/s | (fixed in s83) `PASTE_RATE` (default 100 characters/s) |
 | Linux X11: paste of 8 characters or more lost (`SYN_DROPPED` in evtest) | evdev client buffer of 64 events overflowed by the 255 events read per poll | em68030input: `MAX_EVENTS_PER_POLL 32`, keyboard `hint_events_per_packet = 64` |
 | Linux guest: kernel Oops in `__generic_copy_from_user` (apt) | (fixed in s76) the format B bus error frame stacked the next PC at +$02 instead of the PC of the faulted instruction; Linux looks up that PC in its exception table. NetBSD and OS-9 did not depend on it | cpu30_exc.c; see claude/linux-on-mvme147.md |
+| TRACE_MODE with LINUX_BOOT 1: 147Bug starts instead of Linux | (fixed in s84) the direct boot in System_Reset was under `#ifndef TRACE_MODE` | system.c |
+| Linux reference: divergence at line 1 on `h=` only (same n, cyc, pc, sr, x) | (fixed in s84) linux.c filled BI_RNG_SEED from the host time: the kernel's registers differed at every run | fixed seed in TRACE_MODE |
+| TRACE_MODE, 147Bug 2.50: "MK48T02 (RTC) not working properly", "CPU running at 0 MHz" | RTC check time-out calibrated for a real CPU speed, BUG_FREQ_MAX off in TRACE_MODE | CPUFREQ ≤ 30 MHz in the reference's configuration (section 1, 147Bug 2.43 note) |
+| Linux reference: `unix_chkpwd: account root has password changed in future`, no login | RTC_FIXED date (2026-11-25) earlier than the last password change of the disk | `RTC_FIXED_DATE 2027-01-01` in the reference's configuration |
+| Linux reference: "Failed to issue io.systemd.service.Ping() varlink call: Timer expired" while waiting for /dev | CPUFREQ 25 MHz: udevd too slow in guest time | CPUFREQ 200 MHz (147Bug does not run in direct boot) |
 
 ## 7. Reference timings (turbo)
 
@@ -252,5 +287,6 @@ Notes:
 | `cat` of a 60 KB file on the SDL console at 115200 (s72) | 5.4 s (before: 15-20 s) |
 | FTP get from the Mac (pyftpdlib on 10.0.2.2), 5.9 MB (s73) | 1.16 MiB/s, the 10 Mbit/s of the LANCE (before: 148 KB/s) |
 | gdb 15.1 with Python, full build (2026-12-08, patched kernel: network + 3 GB RAM, 8 KB pages) | ~17 h 45 (QEMU virt68k: ~2 h 15); resulting binary (160 MB) identical to the QEMU build |
+| `tools/regress.sh`, the four references, Apple clang 21 (s84, 2026-12-22) | about 1 min 40 including the build; 61-71 MIPS unpaced with the trace hash |
 
 The 2026-11-30 run (s51) shows no performance drift; the remote X display costs almost nothing, so the LANCE emulation is efficient.
